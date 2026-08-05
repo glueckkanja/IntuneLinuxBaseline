@@ -66,6 +66,9 @@ In the Intune admin center, upload the discovery scripts and their matching rule
 ### 3. Deploy the configuration scripts
 Upload the Bash scripts from [configuration/](configuration/) as platform scripts and assign them to your devices. These apply the hardening and convenience settings and re-apply them on every run, so the device stays in the desired state. See the [Configuration](#configuration) section for what each script does.
 
+> [!NOTE]
+> [defender_onboarding.sh](configuration/defender_onboarding.sh) is the one script you have to edit first, as it needs your tenant's Defender onboarding package. See [Defender Onboarding](#defender-onboarding).
+
 ### 4. Prepare and install the OS
 Use the autoinstall file in [enrollment/](enrollment/) to flash and install the device in a standardized way. This handles disk encryption, base packages, the Microsoft apps and more before the user ever reaches the desktop. See the [Enrollment](#enrollment) section for the full walkthrough.
 
@@ -155,6 +158,7 @@ For Linux we apply the following configurations:
 
 | Configuration | Description | Script |
 |----------|----------|----------|
+| Defender Onboarding | installs Microsoft Defender for Endpoint with Microsoft's `mde_installer.sh` and onboards the device to your tenant, skipping devices that are already onboarded | [defender_onboarding.sh](configuration/defender_onboarding.sh) |
 | Disable Telemetry | opts out of ubuntu-report, disables Whoopsie crash and metrics reporting, and stops the whoopsie service | [disable_telemetry.sh](configuration/disable_telemetry.sh) |
 | Default Browser | sets Microsoft Edge as the default web browser and registers it as the handler for http, https and HTML files | [edge_default_browser.sh](configuration/edge_default_browser.sh) |
 | Managed Favorites | deploys a managed favorites list with predefined websites and enables the favorites bar in Microsoft Edge | [edge_managed_favorites.sh](configuration/edge_managed_favorites.sh) |
@@ -164,8 +168,33 @@ For Linux we apply the following configurations:
 | Screen Lock | enforces a 5 minute idle screen lock through dconf and locks the values so users cannot change them | [screen_lock_idle.sh](configuration/screen_lock_idle.sh) |
 | Device Name | builds a hostname from the device serial number and applies it across the system hostname files | [set_device_name.sh](configuration/set_device_name.sh) |
 
+### Defender Onboarding
+Unlike the other configuration scripts, [defender_onboarding.sh](configuration/defender_onboarding.sh) is tenant-specific and **must be edited before you upload it**. It carries your onboarding package inside the script itself, so Intune can install and onboard Microsoft Defender for Endpoint in a single platform script without any additional file distribution.
 
+**What the script does**
 
+1. Checks whether the device is already onboarded and exits without changes if it is, which keeps recurring runs cheap and safe
+2. Downloads Microsoft's [mde_installer.sh](https://github.com/microsoft/mdatp-xplat/blob/master/linux/installation/mde_installer.sh) to `/opt/mde-onboarding`
+3. Writes the onboarding package to disk with `600` permissions
+4. Reconciles conflicting Microsoft APT sources, which prevents the `Conflicting values set for option Signed-By` failure that occurs when Edge, VS Code or `packages-microsoft-prod` already registered the same repository with a different keyring
+5. Runs `mde_installer.sh -i -s -o <onboarding package>` to install and onboard
+6. Waits up to 90 seconds for `mdatp health` to report an onboarded, licensed state
+7. Removes the onboarding package again (shredded when `shred` is available) and, on success, the installer as well
+
+Everything is logged to `/var/log/mde_intune_onboard.log`. The script exits `0` on success or when the device was already onboarded, and non-zero when onboarding could not be verified, so Intune surfaces the failure in the script run report.
+
+**Before you deploy**
+
+1. In the Microsoft Defender portal go to **Settings > Endpoints > Onboarding**, choose **Linux Server** as the operating system and download the onboarding package
+2. Extract `MicrosoftDefenderATPOnboardingLinuxServer.py` and paste its full contents between the two `ONBOARDING_PY_EOF` markers in the `write_onboard_py` function, leaving the quoted delimiter untouched so the package is written verbatim
+3. Set `EXPECTED_ORG_ID` to the `orgId` from that same package. This is what the idempotency check compares against, so a device that is onboarded to a different tenant gets re-onboarded to yours. Leave it empty to accept any tenant
+4. Upload the script as a platform script with **Root** as the execution context
+
+> [!IMPORTANT]
+> The onboarding package identifies your tenant and should be treated as a secret. Keep your edited copy of this script out of public repositories.
+
+> [!NOTE]
+> Defender needs a supported license and the device has to reach Microsoft's endpoints. Once onboarding is in place, the [Defender Health](#compliance) compliance policy reports whether Defender stays installed and healthy.
 
 
 ## Contributing
