@@ -42,6 +42,7 @@ Mainly aimed at Ubuntu but working with other supported distributions, this base
 
 ## Supported Distributions
 - Ubuntu 24.04 LTS
+- Ubuntu 26.04 LTS
 
 > [!NOTE]
 > Other distributions might work as well, but may require some adjustments.
