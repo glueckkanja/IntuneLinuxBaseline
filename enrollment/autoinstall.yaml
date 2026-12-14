@@ -1,3 +1,4 @@
+# Supported releases: Ubuntu Desktop 24.04 LTS (noble) and 26.04 LTS (resolute), amd64
 autoinstall:
   version: 1
 
@@ -26,6 +27,7 @@ autoinstall:
     - git
     - wget
     - gpg
+    - zenity   # Used by the LUKS first-boot dialog, not guaranteed on every desktop seed
 
   snaps: # (Optional) Install additional apps from this catalog: https://snapcraft.io/store
     - name: code
@@ -188,7 +190,9 @@ autoinstall:
     ###########################################################################
 
     # ── Disable Ubuntu telemetry prompt ─────────────────────────────────────
-    - curtin in-target --target=/target -- ubuntu-report send no
+    # 24.04 ships ubuntu-report; 26.04 replaces it with ubuntu-insights.
+    - curtin in-target --target=/target -- sh -c 'if command -v ubuntu-report >/dev/null 2>&1; then ubuntu-report send no; fi'
+    - curtin in-target --target=/target -- sh -c 'if command -v ubuntu-insights >/dev/null 2>&1; then ubuntu-insights consent --state=false || true; fi'
 
     # ── Disable GNOME initial setup wizard + Ubuntu Pro prompt ───────────────
     # Keep the package installed but mark setup as done system-wide.
@@ -206,11 +210,27 @@ autoinstall:
     - curtin in-target --target=/target -- pro config set apt_news=false
 
     # ── Install Microsoft Intune Portal + Edge ───────────────────────────────
+    # The release and codename are read from the installed system so the
+    # matching packages.microsoft.com repo is used:
+    #   24.04 → ubuntu/24.04/prod noble     (signed with microsoft.asc)
+    #   26.04 → ubuntu/26.04/prod resolute  (signed with microsoft-2025.asc)
+    # The Edge repo is signed with the legacy microsoft.asc key on all releases.
     - curtin in-target --target=/target -- mkdir -p /tmp/microsoft
     - curtin in-target --target=/target -- sh -c 'curl -sSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /tmp/microsoft/microsoft.gpg'
     - curtin in-target --target=/target -- install -o root -g root -m 644 /tmp/microsoft/microsoft.gpg /usr/share/keyrings/microsoft.gpg
+    - curtin in-target --target=/target -- sh -c 'curl -sSL https://packages.microsoft.com/keys/microsoft-2025.asc | gpg --dearmor > /tmp/microsoft/microsoft-2025.gpg'
+    - curtin in-target --target=/target -- install -o root -g root -m 644 /tmp/microsoft/microsoft-2025.gpg /usr/share/keyrings/microsoft-2025.gpg
 
-    - curtin in-target --target=/target -- sh -c 'echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/ubuntu/24.04/prod noble main" > /etc/apt/sources.list.d/microsoft-ubuntu-noble-prod.list'
+    - |
+      curtin in-target --target=/target -- sh -c '
+        . /etc/os-release
+        case "$VERSION_ID" in
+          24.04) KEYRING=/usr/share/keyrings/microsoft.gpg ;;
+          26.04) KEYRING=/usr/share/keyrings/microsoft-2025.gpg ;;
+          *) echo "Unsupported Ubuntu release for Intune: $VERSION_ID" >&2; exit 1 ;;
+        esac
+        echo "deb [arch=amd64 signed-by=$KEYRING] https://packages.microsoft.com/ubuntu/$VERSION_ID/prod $VERSION_CODENAME main" > "/etc/apt/sources.list.d/microsoft-ubuntu-$VERSION_CODENAME-prod.list"
+      '
 
     - curtin in-target --target=/target -- sh -c 'echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/edge stable main" > /etc/apt/sources.list.d/microsoft-edge.list'
 
